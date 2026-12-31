@@ -1,0 +1,71 @@
+name: Watch SVNIT Student Notices
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"   # Every 6 hours (UTC)
+  workflow_dispatch:        # Manual run button in Actions tab
+
+permissions:
+  contents: write           # Required to commit updated state/snapshot.json
+
+concurrency:
+  group: watch-svnit-notices
+  cancel-in-progress: false
+
+jobs:
+  check-page:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Check page for updates
+        id: monitor
+        env:
+          WATCH_URL: ${{ vars.WATCH_URL || 'https://svnit.ac.in/web/student_notice.php' }}
+          WATCH_SELECTOR: ${{ vars.WATCH_SELECTOR || 'body' }}
+          WATCH_STATE: state/snapshot.json
+        run: |
+          set +e
+          python src/monitor.py
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" -eq 0 ] || [ "$code" -eq 10 ]; then
+            exit 0
+          fi
+          exit "$code"
+
+      - name: Send email alert on change
+        if: steps.monitor.outputs.exit_code == '10'
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          ALERT_TO: ${{ secrets.ALERT_TO }}
+          ALERT_FROM: ${{ secrets.ALERT_FROM }}
+          MAIL_PREFIX: ${{ vars.MAIL_PREFIX || '[SVNIT Notice Watch]' }}
+          WATCH_STATE: state/snapshot.json
+        run: python src/mailer.py
+
+      - name: Commit updated snapshot
+        if: steps.monitor.outputs.exit_code == '10'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/snapshot.json
+          if git diff --staged --quiet; then
+            echo "No snapshot diff to commit"
+            exit 0
+          fi
+          git commit -m "chore: update SVNIT notice snapshot [skip ci]"
+          git push
