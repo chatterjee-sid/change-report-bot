@@ -2,7 +2,7 @@ name: Watch SVNIT Student Notices
 
 on:
   schedule:
-    - cron: "0 */6 * * *"   # Every 6 hours (UTC)
+    - cron: "17 */6 * * *"   # Every 6 hours (UTC)
   workflow_dispatch:        # Manual run button in Actions tab
 
 permissions:
